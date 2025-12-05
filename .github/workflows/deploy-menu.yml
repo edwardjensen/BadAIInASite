@@ -6,6 +6,7 @@ on:
       - 'menu.json'
     branches:
       - main
+  workflow_dispatch:
 
 jobs:
   deploy-menu:
@@ -30,27 +31,24 @@ jobs:
         
       - name: Deploy menu.json
         run: |
-          # Ensure config directory exists
-          ssh -o StrictHostKeyChecking=no -i ~/.ssh/id_rsa ${{ secrets.DEPLOY_USER }}@${{ secrets.DEPLOY_HOST }} \
-            "mkdir -p ${{ secrets.DEPLOY_MENU_PATH }}"
-          
           # Check if a custom menu.json exists on the server
           CUSTOM_MENU_EXISTS=$(ssh -o StrictHostKeyChecking=no -i ~/.ssh/id_rsa ${{ secrets.DEPLOY_USER }}@${{ secrets.DEPLOY_HOST }} \
-            "if [ -f ${{ secrets.DEPLOY_MENU_PATH }}/menu.json ]; then echo 'true'; else echo 'false'; fi")
+            "if [ -f ${{ secrets.DEPLOY_PATH }}/menu.json ]; then echo 'true'; else echo 'false'; fi")
           
           if [ "$CUSTOM_MENU_EXISTS" = "true" ]; then
             echo "📋 Custom menu.json detected on server"
             echo "⚠️  Skipping menu update to preserve custom configuration"
             echo "📋 To force update, manually remove the custom menu.json file on the server"
-            echo "📋 Custom menu location: ${{ secrets.DEPLOY_MENU_PATH }}/menu.json"
+            echo "📋 Custom menu location: ${{ secrets.DEPLOY_PATH }}/menu.json"
           else
             echo "📋 No custom menu found - deploying repository menu.json..."
             # Copy menu.json to server
-            scp -o StrictHostKeyChecking=no -i ~/.ssh/id_rsa menu.json ${{ secrets.DEPLOY_USER }}@${{ secrets.DEPLOY_HOST }}:${{ secrets.DEPLOY_MENU_PATH }}/
+            scp -o StrictHostKeyChecking=no -i ~/.ssh/id_rsa menu.json \
+              ${{ secrets.DEPLOY_USER }}@${{ secrets.DEPLOY_HOST }}:${{ secrets.DEPLOY_PATH }}/
             
-            # Restart container to pick up changes
+            # Restart container using docker compose
             ssh -o StrictHostKeyChecking=no -i ~/.ssh/id_rsa ${{ secrets.DEPLOY_USER }}@${{ secrets.DEPLOY_HOST }} \
-              "docker restart badaiinasite || echo 'Container restart failed - may need initial deployment'"
+              "cd ${{ secrets.DEPLOY_PATH }} && docker compose restart || echo 'Container restart failed - may need initial deployment'"
           fi
 
       - name: Cleanup SSH key
@@ -60,5 +58,5 @@ jobs:
 
       - name: Deployment success notification
         run: |
-          echo "🎉 Successfully deployed update to menu.json!"
-          echo "🚀 Container restarted to apply changes"
+          echo "🎉 Menu deployment workflow completed!"
+          echo "📋 See above for details on what actions were taken"

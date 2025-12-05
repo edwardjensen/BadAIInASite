@@ -33,7 +33,7 @@ jobs:
 
     steps:
     - name: Checkout repository
-      uses: actions/checkout@v4
+      uses: actions/checkout@v6
       with:
         fetch-depth: 0  # Fetch full history for changelog generation
 
@@ -116,7 +116,7 @@ jobs:
         docker run -d \
           --name badaiinasite \
           -p 8080:8080 \
-          -e OPENROUTER_API_KEY="your-api-key" \
+          -e OPENROUTER_API_KEY="${{ secrets.OPENROUTER_API_KEY}}" \
           ${{ env.REGISTRY }}/${{ env.IMAGE_NAME }}:${{ steps.version.outputs.version }}
         ```
         
@@ -196,6 +196,9 @@ jobs:
     if: always() && needs.build-and-release.result == 'success'
 
     steps:
+    - name: Checkout repository
+      uses: actions/checkout@v4
+
     - name: Setup SSH key
       run: |
         mkdir -p ~/.ssh
@@ -221,55 +224,51 @@ jobs:
           echo "🚀 Deploying release ${{ needs.build-and-release.outputs.version }} to production..."
         fi
         
-        # Export variables for use in SSH session
-        export IMAGE_TAG
-        export DEPLOYMENT_TYPE="${{ github.event_name }}"
-        
+        # Ensure deploy directory exists
         ssh -o StrictHostKeyChecking=no -i ~/.ssh/id_rsa ${{ secrets.DEPLOY_USER }}@${{ secrets.DEPLOY_HOST }} \
-          "IMAGE_TAG='${IMAGE_TAG}' DEPLOYMENT_TYPE='${DEPLOYMENT_TYPE}' bash -s" << 'EOF'
+          "mkdir -p ${{ secrets.DEPLOY_PATH }}"
+        
+        # Copy docker-compose.yml to server
+        scp -o StrictHostKeyChecking=no -i ~/.ssh/id_rsa docker-compose.yml \
+          ${{ secrets.DEPLOY_USER }}@${{ secrets.DEPLOY_HOST }}:${{ secrets.DEPLOY_PATH }}/
+        
+        # Deploy using docker compose
+        ssh -o StrictHostKeyChecking=no -i ~/.ssh/id_rsa ${{ secrets.DEPLOY_USER }}@${{ secrets.DEPLOY_HOST }} << EOF
+          cd ${{ secrets.DEPLOY_PATH }}
+          
           echo "🚀 Starting deployment with image tag: ${IMAGE_TAG}"
           
           # Login to GitHub Container Registry
           echo "${{ secrets.GITHUB_TOKEN }}" | docker login ghcr.io -u ${{ github.actor }} --password-stdin
           
-          # Stop and remove existing container
-          docker stop badaiinasite || true
-          docker rm badaiinasite || true
-          
-          # Ensure menu config directory exists
-          mkdir -p ${{ secrets.DEPLOY_MENU_PATH }}
-          
-          # Check if custom menu.json exists and preserve it
-          if [ -f "${{ secrets.DEPLOY_MENU_PATH }}/menu.json" ]; then
-            echo "📋 Custom menu.json found - preserving existing file"
-            echo "📋 Keeping custom menu.json (not updating from repository)"
+          # Check if custom menu.json exists, if not install default
+          if [ ! -f "menu.json" ]; then
+            echo "📋 No menu.json found - installing default from repository..."
+            docker run --rm ${{ env.REGISTRY }}/${{ env.IMAGE_NAME }}:${IMAGE_TAG} cat /app/menu.json > menu.json
           else
-            echo "📋 No custom menu.json found - installing default from repository..."
-            docker run --rm ${{ env.REGISTRY }}/${{ env.IMAGE_NAME }}:${IMAGE_TAG} cat /app/menu.json > ${{ secrets.DEPLOY_MENU_PATH }}/menu.json
+            echo "📋 Existing menu.json found - preserving custom configuration"
           fi
           
-          # Pull and run the image
-          docker pull ${{ env.REGISTRY }}/${{ env.IMAGE_NAME }}:${IMAGE_TAG}
-          docker run -d \
-            --name badaiinasite \
-            --network ${{ secrets.NPM_DOCKER_NETWORK }} \
-            --restart unless-stopped \
-            -v ${{ secrets.DEPLOY_MENU_PATH }}/menu.json:/app/menu.json \
-            -e OPENROUTER_API_KEY="${{ secrets.OPENROUTER_API_KEY }}" \
-            -e LM_STUDIO_URL="http://${{ secrets.LM_STUDIO_ADDRESS }}:1234/v1/chat/completions" \
-            ${{ env.REGISTRY }}/${{ env.IMAGE_NAME }}:${IMAGE_TAG}
+          # Set environment variables and deploy with docker compose
+          export IMAGE_TAG="${IMAGE_TAG}"
+          export DOCKER_NETWORK="${{ secrets.DOCKER_NETWORK }}"
+          export OPENROUTER_API_KEY="${{ secrets.OPENROUTER_API_KEY }}"
+          export LM_STUDIO_URL="http://${{ secrets.LM_STUDIO_ADDRESS }}:1234/v1/chat/completions"
+          
+          docker compose pull
+          docker compose up -d --force-recreate
           
           # Clean up old images (keep last 3 versions) - only for release deployments
-          if [ "${DEPLOYMENT_TYPE}" != "workflow_dispatch" ]; then
+          if [ "${{ github.event_name }}" != "workflow_dispatch" ]; then
             echo "🧹 Cleaning up old container images..."
             docker images ${{ env.REGISTRY }}/${{ env.IMAGE_NAME }} --format "table {{.Tag}}\t{{.ID}}" | \
-              grep -E "^v[0-9]" | tail -n +4 | awk '{print $2}' | xargs -r docker rmi || true
+              grep -E "^v[0-9]" | tail -n +4 | awk '{print \$2}' | xargs -r docker rmi || true
           fi
           
           # Show running containers
-          docker ps
+          docker compose ps
           
-          echo "✅ Successfully deployed ${IMAGE_TAG} at $(date)"
+          echo "✅ Successfully deployed ${IMAGE_TAG} at \$(date)"
           echo "🏷️  Production is now running: ${{ env.REGISTRY }}/${{ env.IMAGE_NAME }}:${IMAGE_TAG}"
         EOF
 
