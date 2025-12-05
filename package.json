@@ -19,8 +19,8 @@
   "dependencies": {
     "cors": "^2.8.5",
     "dotenv": "^17.2.1",
-    "express": "^5.1.0",
-    "ini": "^5.0.0",
+    "express": "^5.2.1",
+    "ini": "^6.0.0",
     "node-fetch": "^3.3.2",
     "socket.io": "^4.8.1",
     "chokidar": "^4.0.3"

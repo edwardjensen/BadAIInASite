@@ -11,3 +11,4 @@ test-*
 .github/
 prompt/
 *.md
+docs

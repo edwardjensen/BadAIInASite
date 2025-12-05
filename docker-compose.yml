@@ -1,0 +1,23 @@
+services:
+  badaiinasite:
+    image: ghcr.io/edwardjensen/badaiinasite:${IMAGE_TAG:-latest}
+    container_name: badaiinasite
+    restart: unless-stopped
+    volumes:
+      - ./menu.json:/app/menu.json:ro
+    environment:
+      - NODE_ENV=production
+      - OPENROUTER_API_KEY=${OPENROUTER_API_KEY}
+      - LM_STUDIO_URL=${LM_STUDIO_URL}
+    healthcheck:
+      test: ["CMD", "node", "-e", "require('http').get('http://localhost:3000/health', (res) => { process.exit(res.statusCode === 200 ? 0 : 1) }).on('error', () => process.exit(1))"]
+      interval: 30s
+      timeout: 3s
+      start_period: 5s
+      retries: 3
+
+networks:
+  default:
+    name: ${DOCKER_NETWORK:-bridge}
+    external: true
+
